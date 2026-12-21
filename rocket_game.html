@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+  <meta charset="UTF-8">
+  <title>Rocket Shooter</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      background: #0a0a1a;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 100vh;
+      font-family: 'Courier New', monospace;
+      color: #fff;
+      overflow: hidden;
+    }
+    #ui {
+      display: flex;
+      gap: 40px;
+      margin-bottom: 10px;
+      font-size: 18px;
+      color: #aef;
+    }
+    #canvas {
+      border: 2px solid #3af;
+      border-radius: 4px;
+      box-shadow: 0 0 30px #3af4;
+      cursor: none;
+    }
+    #overlay {
+      position: absolute;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 20px;
+      color: #fff;
+    }
+    #overlay h1 { font-size: 48px; color: #3af; text-shadow: 0 0 20px #3af; }
+    #overlay p { font-size: 18px; color: #aef; }
+    #overlay button {
+      padding: 12px 32px;
+      font-size: 20px;
+      background: #3af;
+      color: #000;
+      border: none;
+      border-radius: 4px;
+      cursor: pointer;
+      font-family: 'Courier New', monospace;
+      font-weight: bold;
+    }
+    #overlay button:hover { background: #7cf; }
+    #controls {
+      margin-top: 10px;
+      font-size: 13px;
+      color: #558;
+    }
+  </style>
+</head>
+<body>
+  <div id="ui">
+    <span>SKÓRE: <b id="scoreDisplay">0</b></span>
+    <span>ŽIVOTY: <b id="livesDisplay">3</b></span>
+    <span>VLNA: <b id="waveDisplay">1</b></span>
+  </div>
+  <canvas id="canvas" width="600" height="520"></canvas>
+  <div id="controls">Pohyb: ← → nebo A D &nbsp;|&nbsp; Střelba: MEZERNÍK nebo LMB</div>
+
+  <div id="overlay">
+    <h1>🚀 ROCKET SHOOTER</h1>
+    <p>Zničte všechny nepřátele!</p>
+    <button onclick="startGame()">HRÁT</button>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const overlay = document.getElementById('overlay');
+    const scoreDisplay = document.getElementById('scoreDisplay');
+    const livesDisplay = document.getElementById('livesDisplay');
+    const waveDisplay = document.getElementById('waveDisplay');
+
+    const W = canvas.width, H = canvas.height;
+
+    let state = 'menu'; // menu | playing | dead
+    let score, lives, wave;
+    let player, rockets, enemies, particles, stars;
+    let keys = {};
+    let shootCooldown = 0;
+    let enemyShootTimer = 0;
+    let enemyDir = 1;
+
+    function startGame() {
+      overlay.style.display = 'none';
+      score = 0; lives = 3; wave = 1;
+      player = { x: W / 2, y: H - 50, w: 36, h: 36, speed: 5 };
+      rockets = [];
+      enemies = [];
+      particles = [];
+      stars = Array.from({ length: 80 }, () => ({
+        x: Math.random() * W,
+        y: Math.random() * H,
+        r: Math.random() * 1.5 + 0.3,
+        speed: Math.random() * 0.5 + 0.2
+      }));
+      spawnWave();
+      state = 'playing';
+      requestAnimationFrame(loop);
+    }
+
+    function spawnWave() {
+      enemies = [];
+      const cols = 8, rows = Math.min(2 + wave, 5);
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          enemies.push({
+            x: 60 + c * 65,
+            y: 50 + r * 50,
+            w: 32, h: 28,
+            alive: true,
+            type: r < 2 ? 'basic' : 'heavy',
+            hp: r < 2 ? 1 : 2
+          });
+        }
+      }
+      enemyDir = 1;
+    }
+
+    function spawnParticles(x, y, color, n = 10) {
+      for (let i = 0; i < n; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const speed = Math.random() * 3 + 1;
+        particles.push({
+          x, y,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed,
+          life: 1,
+          color,
+          r: Math.random() * 3 + 1
+        });
+      }
+    }
+
+    function drawPlayer(x, y) {
+      ctx.save();
+      ctx.translate(x, y);
+      // tělo lodě
+      ctx.fillStyle = '#3af';
+      ctx.beginPath();
+      ctx.moveTo(0, -18);
+      ctx.lineTo(-14, 16);
+      ctx.lineTo(-6, 10);
+      ctx.lineTo(0, 14);
+      ctx.lineTo(6, 10);
+      ctx.lineTo(14, 16);
+      ctx.closePath();
+      ctx.fill();
+      // kokpit
+      ctx.fillStyle = '#aef';
+      ctx.beginPath();
+      ctx.ellipse(0, -4, 5, 9, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // tryska — oheň
+      ctx.fillStyle = '#fa4';
+      ctx.beginPath();
+      ctx.moveTo(-5, 16);
+      ctx.lineTo(0, 22 + Math.random() * 6);
+      ctx.lineTo(5, 16);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    function drawEnemy(e) {
+      ctx.save();
+      ctx.translate(e.x, e.y);
+      if (e.type === 'heavy') {
+        ctx.fillStyle = e.hp > 1 ? '#f84' : '#f44';
+        ctx.beginPath();
+        ctx.moveTo(0, 14);
+        ctx.lineTo(-16, -12);
+        ctx.lineTo(-6, -8);
+        ctx.lineTo(0, -14);
+        ctx.lineTo(6, -8);
+        ctx.lineTo(16, -12);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#ffa';
+        ctx.beginPath();
+        ctx.ellipse(0, 2, 5, 7, 0, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillStyle = '#f46';
+        ctx.beginPath();
+        ctx.moveTo(0, 14);
+        ctx.lineTo(-12, -10);
+        ctx.lineTo(0, -6);
+        ctx.lineTo(12, -10);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#faa';
+        ctx.beginPath();
+        ctx.ellipse(0, 2, 4, 6, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    function drawRocket(r) {
+      ctx.save();
+      ctx.translate(r.x, r.y);
+      const grad = ctx.createLinearGradient(0, -r.len / 2, 0, r.len / 2);
+      grad.addColorStop(0, r.friendly ? '#aef' : '#f84');
+      grad.addColorStop(1, r.friendly ? '#3af' : '#f44');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.roundRect(-3, -r.len / 2, 6, r.len, 3);
+      ctx.fill();
+      // plamen
+      ctx.fillStyle = r.friendly ? '#fa4' : '#ff4';
+      ctx.beginPath();
+      if (r.friendly) {
+        ctx.moveTo(-3, r.len / 2);
+        ctx.lineTo(0, r.len / 2 + 6 + Math.random() * 4);
+        ctx.lineTo(3, r.len / 2);
+      } else {
+        ctx.moveTo(-3, -r.len / 2);
+        ctx.lineTo(0, -r.len / 2 - 6 - Math.random() * 4);
+        ctx.lineTo(3, -r.len / 2);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    function update() {
+      // stars
+      for (const s of stars) {
+        s.y += s.speed;
+        if (s.y > H) s.y = 0;
+      }
+
+      // player movement
+      if ((keys['ArrowLeft'] || keys['a'] || keys['A']) && player.x > player.w / 2)
+        player.x -= player.speed;
+      if ((keys['ArrowRight'] || keys['d'] || keys['D']) && player.x < W - player.w / 2)
+        player.x += player.speed;
+
+      // shoot
+      if (shootCooldown > 0) shootCooldown--;
+      if ((keys[' '] || keys['mousedown']) && shootCooldown === 0) {
+        rockets.push({ x: player.x, y: player.y - 18, vy: -9, len: 16, friendly: true });
+        shootCooldown = 14;
+      }
+
+      // move player rockets
+      for (const r of rockets) {
+        r.y += r.vy;
+      }
+
+      // enemy movement
+      let hitEdge = false;
+      const alive = enemies.filter(e => e.alive);
+      for (const e of alive) {
+        e.x += enemyDir * (1 + wave * 0.2);
+        if (e.x > W - 30 || e.x < 30) hitEdge = true;
+      }
+      if (hitEdge) {
+        enemyDir *= -1;
+        for (const e of alive) e.y += 18;
+      }
+
+      // enemy shoots
+      enemyShootTimer--;
+      if (enemyShootTimer <= 0 && alive.length > 0) {
+        const shooter = alive[Math.floor(Math.random() * alive.length)];
+        rockets.push({ x: shooter.x, y: shooter.y + 14, vy: 4 + wave * 0.5, len: 12, friendly: false });
+        enemyShootTimer = Math.max(20, 60 - wave * 5);
+      }
+
+      // collision: player rockets vs enemies
+      for (let i = rockets.length - 1; i >= 0; i--) {
+        const r = rockets[i];
+        if (!r.friendly) continue;
+        for (const e of enemies) {
+          if (!e.alive) continue;
+          if (Math.abs(r.x - e.x) < 18 && Math.abs(r.y - e.y) < 16) {
+            e.hp--;
+            rockets.splice(i, 1);
+            if (e.hp <= 0) {
+              e.alive = false;
+              score += e.type === 'heavy' ? 20 : 10;
+              spawnParticles(e.x, e.y, e.type === 'heavy' ? '#f84' : '#f46', 14);
+            } else {
+              spawnParticles(e.x, e.y, '#fff', 5);
+            }
+            break;
+          }
+        }
+      }
+
+      // collision: enemy rockets vs player
+      for (let i = rockets.length - 1; i >= 0; i--) {
+        const r = rockets[i];
+        if (r.friendly) continue;
+        if (Math.abs(r.x - player.x) < 16 && Math.abs(r.y - player.y) < 16) {
+          rockets.splice(i, 1);
+          lives--;
+          spawnParticles(player.x, player.y, '#3af', 20);
+          if (lives <= 0) { endGame(); return; }
+        }
+      }
+
+      // enemy reaches bottom
+      for (const e of enemies) {
+        if (e.alive && e.y > H - 60) { endGame(); return; }
+      }
+
+      // remove off-screen rockets
+      for (let i = rockets.length - 1; i >= 0; i--) {
+        if (rockets[i].y < -20 || rockets[i].y > H + 20) rockets.splice(i, 1);
+      }
+
+      // particles
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.x += p.vx; p.y += p.vy;
+        p.vy += 0.1;
+        p.life -= 0.03;
+        if (p.life <= 0) particles.splice(i, 1);
+      }
+
+      // next wave
+      if (enemies.every(e => !e.alive)) {
+        wave++;
+        spawnWave();
+        spawnParticles(W / 2, H / 2, '#3af', 40);
+      }
+
+      // update ui
+      scoreDisplay.textContent = score;
+      livesDisplay.textContent = '❤️'.repeat(lives);
+      waveDisplay.textContent = wave;
+    }
+
+    function draw() {
+      ctx.clearRect(0, 0, W, H);
+
+      // background
+      ctx.fillStyle = '#08081a';
+      ctx.fillRect(0, 0, W, H);
+
+      // stars
+      for (const s of stars) {
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(200,220,255,${0.4 + s.r * 0.3})`;
+        ctx.fill();
+      }
+
+      // particles
+      for (const p of particles) {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+        ctx.fillStyle = p.color + Math.floor(p.life * 255).toString(16).padStart(2, '0');
+        ctx.fill();
+      }
+
+      // rockets
+      for (const r of rockets) drawRocket(r);
+
+      // enemies
+      for (const e of enemies) {
+        if (e.alive) drawEnemy(e);
+      }
+
+      // player
+      drawPlayer(player.x, player.y);
+
+      // lives bar
+      for (let i = 0; i < lives; i++) {
+        ctx.save();
+        ctx.translate(18 + i * 22, H - 18);
+        ctx.scale(0.5, 0.5);
+        drawPlayer(0, 0);
+        ctx.restore();
+      }
+    }
+
+    function loop() {
+      if (state !== 'playing') return;
+      update();
+      draw();
+      requestAnimationFrame(loop);
+    }
+
+    function endGame() {
+      state = 'dead';
+      overlay.style.display = 'flex';
+      overlay.innerHTML = `
+        <h1 style="color:#f46">GAME OVER</h1>
+        <p>Skóre: <b style="color:#3af;font-size:28px">${score}</b> &nbsp;|&nbsp; Vlna: ${wave}</p>
+        <button onclick="startGame()">ZNOVU</button>
+      `;
+    }
+
+    document.addEventListener('keydown', e => { keys[e.key] = true; e.preventDefault(); });
+    document.addEventListener('keyup', e => { keys[e.key] = false; });
+    canvas.addEventListener('mousedown', () => { keys['mousedown'] = true; });
+    canvas.addEventListener('mouseup', () => { keys['mousedown'] = false; });
+    canvas.addEventListener('mousemove', e => {
+      if (state !== 'playing') return;
+      const rect = canvas.getBoundingClientRect();
+      player.x = Math.max(20, Math.min(W - 20, e.clientX - rect.left));
+    });
+  </script>
+</body>
+</html>
