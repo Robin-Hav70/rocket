@@ -63,7 +63,7 @@
   <div id="ui">
     <span>SKÓRE: <b id="scoreDisplay">0</b></span>
     <span>ŽIVOTY: <b id="livesDisplay">3</b></span>
-    <span>VLNA: <b id="waveDisplay">1</b></span>
+    <span>LEVEL: <b id="levelDisplay">1/10</b></span>
   </div>
   <canvas id="canvas" width="600" height="520"></canvas>
   <div id="controls">Pohyb: ← → nebo A D &nbsp;|&nbsp; Střelba: MEZERNÍK nebo LMB</div>
@@ -80,12 +80,38 @@
     const overlay = document.getElementById('overlay');
     const scoreDisplay = document.getElementById('scoreDisplay');
     const livesDisplay = document.getElementById('livesDisplay');
-    const waveDisplay = document.getElementById('waveDisplay');
+    const levelDisplay = document.getElementById('levelDisplay');
 
     const W = canvas.width, H = canvas.height;
+    const MAX_LEVEL = 10;
+    const LEVEL_CONFIGS = [
+      { cols: 6, rows: 2, speed: 0.7, shootDelay: 75, shotSpeed: 4.0 },
+      { cols: 7, rows: 2, speed: 0.85, shootDelay: 68, shotSpeed: 4.3 },
+      { cols: 7, rows: 3, speed: 1.0, shootDelay: 62, shotSpeed: 4.6 },
+      { cols: 8, rows: 3, speed: 1.15, shootDelay: 56, shotSpeed: 4.9 },
+      { cols: 8, rows: 3, speed: 1.3, shootDelay: 50, shotSpeed: 5.2 },
+      { cols: 8, rows: 4, speed: 1.45, shootDelay: 44, shotSpeed: 5.5 },
+      { cols: 8, rows: 4, speed: 1.65, shootDelay: 38, shotSpeed: 5.8 },
+      { cols: 8, rows: 4, speed: 1.85, shootDelay: 32, shotSpeed: 6.1 },
+      { cols: 8, rows: 5, speed: 2.05, shootDelay: 26, shotSpeed: 6.4 },
+      { cols: 8, rows: 5, speed: 2.3, shootDelay: 22, shotSpeed: 6.8 }
+    ];
+    const ENEMY_PALETTES = [
+      ['#55e7ff', '#1678ff', '#dffcff'],
+      ['#7cff9b', '#19c98b', '#eaffd9'],
+      ['#ffd166', '#ff8a00', '#fff4bd'],
+      ['#ff6b9d', '#d33177', '#ffe1ed'],
+      ['#c77dff', '#7434e6', '#f3ddff'],
+      ['#ff7b54', '#dc2f02', '#ffe4d6'],
+      ['#64ffda', '#00a896', '#d8fff7'],
+      ['#52b7ff', '#335cff', '#dcecff'],
+      ['#ff4d6d', '#9d0208', '#ffe0e9'],
+      ['#f72585', '#7209b7', '#ffd6ff']
+    ];
+    const ENEMY_VARIANTS = ['scout', 'wing', 'heavy', 'tank'];
 
-    let state = 'menu'; // menu | playing | dead
-    let score, lives, wave;
+    let state = 'menu'; // menu | playing | dead | won
+    let score, lives, level;
     let player, rockets, enemies, particles, stars;
     let keys = {};
     let shootCooldown = 0;
@@ -94,7 +120,7 @@
 
     function startGame() {
       overlay.style.display = 'none';
-      score = 0; lives = 3; wave = 1;
+      score = 0; lives = 3; level = 1;
       player = { x: W / 2, y: H - 50, w: 36, h: 36, speed: 5 };
       rockets = [];
       enemies = [];
@@ -105,27 +131,36 @@
         r: Math.random() * 1.5 + 0.3,
         speed: Math.random() * 0.5 + 0.2
       }));
-      spawnWave();
+      spawnLevel();
       state = 'playing';
       requestAnimationFrame(loop);
     }
 
-    function spawnWave() {
+    function spawnLevel() {
       enemies = [];
-      const cols = 8, rows = Math.min(2 + wave, 5);
-      for (let r = 0; r < rows; r++) {
-        for (let c = 0; c < cols; c++) {
+      const config = LEVEL_CONFIGS[level - 1];
+      const palette = ENEMY_PALETTES[level - 1];
+      const startX = (W - (config.cols - 1) * 65) / 2;
+      const hpBonus = Math.floor((level - 1) / 3);
+      for (let r = 0; r < config.rows; r++) {
+        for (let c = 0; c < config.cols; c++) {
+          const variant = ENEMY_VARIANTS[(r + c + level) % ENEMY_VARIANTS.length];
+          const paletteShift = (r + c) % 2;
           enemies.push({
-            x: 60 + c * 65,
+            x: startX + c * 65,
             y: 50 + r * 50,
-            w: 32, h: 28,
+            w: 34, h: 30,
             alive: true,
-            type: r < 2 ? 'basic' : 'heavy',
-            hp: r < 2 ? 1 : 2
+            variant,
+            primary: palette[paletteShift],
+            secondary: palette[(paletteShift + 1) % 2],
+            core: palette[2],
+            hp: 1 + hpBonus + (variant === 'heavy' || variant === 'tank' ? 1 : 0)
           });
         }
       }
       enemyDir = 1;
+      enemyShootTimer = 0;
     }
 
     function spawnParticles(x, y, color, n = 10) {
@@ -146,28 +181,40 @@
     function drawPlayer(x, y) {
       ctx.save();
       ctx.translate(x, y);
-      // tělo lodě
-      ctx.fillStyle = '#3af';
+      ctx.shadowBlur = 18;
+      ctx.shadowColor = '#39d9ff';
+      const bodyGradient = ctx.createLinearGradient(-14, 0, 14, 0);
+      bodyGradient.addColorStop(0, '#176fc4');
+      bodyGradient.addColorStop(0.5, '#8ef6ff');
+      bodyGradient.addColorStop(1, '#176fc4');
+      ctx.fillStyle = bodyGradient;
       ctx.beginPath();
       ctx.moveTo(0, -18);
-      ctx.lineTo(-14, 16);
-      ctx.lineTo(-6, 10);
-      ctx.lineTo(0, 14);
-      ctx.lineTo(6, 10);
-      ctx.lineTo(14, 16);
+      ctx.lineTo(-8, -8);
+      ctx.lineTo(-14, 13);
+      ctx.lineTo(-5, 9);
+      ctx.lineTo(0, 17);
+      ctx.lineTo(5, 9);
+      ctx.lineTo(14, 13);
+      ctx.lineTo(8, -8);
       ctx.closePath();
       ctx.fill();
-      // kokpit
-      ctx.fillStyle = '#aef';
+      ctx.shadowBlur = 8;
+      ctx.shadowColor = '#fff';
+      ctx.fillStyle = '#dffcff';
       ctx.beginPath();
-      ctx.ellipse(0, -4, 5, 9, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, -5, 5, 8, 0, 0, Math.PI * 2);
       ctx.fill();
-      // tryska — oheň
-      ctx.fillStyle = '#fa4';
+      ctx.fillStyle = '#1a83dd';
+      ctx.fillRect(-10, 8, 4, 8);
+      ctx.fillRect(6, 8, 4, 8);
+      ctx.shadowBlur = 12;
+      ctx.shadowColor = '#ff8a00';
+      ctx.fillStyle = '#ffad42';
       ctx.beginPath();
-      ctx.moveTo(-5, 16);
-      ctx.lineTo(0, 22 + Math.random() * 6);
-      ctx.lineTo(5, 16);
+      ctx.moveTo(-5, 15);
+      ctx.lineTo(0, 24 + Math.random() * 5);
+      ctx.lineTo(5, 15);
       ctx.closePath();
       ctx.fill();
       ctx.restore();
@@ -176,34 +223,63 @@
     function drawEnemy(e) {
       ctx.save();
       ctx.translate(e.x, e.y);
-      if (e.type === 'heavy') {
-        ctx.fillStyle = e.hp > 1 ? '#f84' : '#f44';
-        ctx.beginPath();
-        ctx.moveTo(0, 14);
-        ctx.lineTo(-16, -12);
-        ctx.lineTo(-6, -8);
+      ctx.shadowBlur = 12;
+      ctx.shadowColor = e.primary;
+      ctx.fillStyle = e.primary;
+      ctx.strokeStyle = e.secondary;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+
+      if (e.variant === 'scout') {
+        ctx.moveTo(0, 15);
+        ctx.lineTo(-14, -9);
+        ctx.lineTo(-5, -5);
         ctx.lineTo(0, -14);
-        ctx.lineTo(6, -8);
-        ctx.lineTo(16, -12);
-        ctx.closePath();
-        ctx.fill();
-        ctx.fillStyle = '#ffa';
-        ctx.beginPath();
-        ctx.ellipse(0, 2, 5, 7, 0, 0, Math.PI * 2);
-        ctx.fill();
-      } else {
-        ctx.fillStyle = '#f46';
-        ctx.beginPath();
-        ctx.moveTo(0, 14);
-        ctx.lineTo(-12, -10);
+        ctx.lineTo(5, -5);
+        ctx.lineTo(14, -9);
+      } else if (e.variant === 'wing') {
+        ctx.moveTo(-17, 8);
+        ctx.lineTo(-7, -12);
         ctx.lineTo(0, -6);
-        ctx.lineTo(12, -10);
-        ctx.closePath();
-        ctx.fill();
-        ctx.fillStyle = '#faa';
-        ctx.beginPath();
-        ctx.ellipse(0, 2, 4, 6, 0, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.lineTo(7, -12);
+        ctx.lineTo(17, 8);
+        ctx.lineTo(6, 4);
+        ctx.lineTo(0, 14);
+        ctx.lineTo(-6, 4);
+      } else if (e.variant === 'heavy') {
+        ctx.moveTo(-12, 12);
+        ctx.lineTo(-17, 0);
+        ctx.lineTo(-10, -13);
+        ctx.lineTo(10, -13);
+        ctx.lineTo(17, 0);
+        ctx.lineTo(12, 12);
+      } else {
+        ctx.roundRect(-15, -11, 30, 22, 8);
+        ctx.moveTo(-11, 11);
+        ctx.lineTo(-17, 15);
+        ctx.moveTo(11, 11);
+        ctx.lineTo(17, 15);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.shadowBlur = 6;
+      ctx.fillStyle = e.core;
+      ctx.beginPath();
+      if (e.variant === 'tank') {
+        ctx.roundRect(-7, -6, 14, 12, 4);
+      } else {
+        ctx.ellipse(0, 1, 5, 7, 0, 0, Math.PI * 2);
+      }
+      ctx.fill();
+
+      if (e.hp > 1) {
+        ctx.fillStyle = '#fff';
+        ctx.shadowBlur = 0;
+        ctx.font = 'bold 9px monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(e.hp, 0, -16);
       }
       ctx.restore();
     }
@@ -263,8 +339,9 @@
       // enemy movement
       let hitEdge = false;
       const alive = enemies.filter(e => e.alive);
+      const config = LEVEL_CONFIGS[level - 1];
       for (const e of alive) {
-        e.x += enemyDir * (1 + wave * 0.2);
+        e.x += enemyDir * config.speed;
         if (e.x > W - 30 || e.x < 30) hitEdge = true;
       }
       if (hitEdge) {
@@ -276,8 +353,8 @@
       enemyShootTimer--;
       if (enemyShootTimer <= 0 && alive.length > 0) {
         const shooter = alive[Math.floor(Math.random() * alive.length)];
-        rockets.push({ x: shooter.x, y: shooter.y + 14, vy: 4 + wave * 0.5, len: 12, friendly: false });
-        enemyShootTimer = Math.max(20, 60 - wave * 5);
+        rockets.push({ x: shooter.x, y: shooter.y + 14, vy: config.shotSpeed, len: 12, friendly: false });
+        enemyShootTimer = config.shootDelay;
       }
 
       // collision: player rockets vs enemies
@@ -291,10 +368,10 @@
             rockets.splice(i, 1);
             if (e.hp <= 0) {
               e.alive = false;
-              score += e.type === 'heavy' ? 20 : 10;
-              spawnParticles(e.x, e.y, e.type === 'heavy' ? '#f84' : '#f46', 14);
+              score += 10 + level * 2 + (e.variant === 'heavy' || e.variant === 'tank' ? 10 : 0);
+              spawnParticles(e.x, e.y, e.primary, 14);
             } else {
-              spawnParticles(e.x, e.y, '#fff', 5);
+              spawnParticles(e.x, e.y, e.core, 5);
             }
             break;
           }
@@ -332,17 +409,21 @@
         if (p.life <= 0) particles.splice(i, 1);
       }
 
-      // next wave
+      // next level
       if (enemies.every(e => !e.alive)) {
-        wave++;
-        spawnWave();
+        if (level >= MAX_LEVEL) {
+          endGame(true);
+          return;
+        }
+        level++;
+        spawnLevel();
         spawnParticles(W / 2, H / 2, '#3af', 40);
       }
 
       // update ui
       scoreDisplay.textContent = score;
       livesDisplay.textContent = '❤️'.repeat(lives);
-      waveDisplay.textContent = wave;
+      levelDisplay.textContent = `${level}/${MAX_LEVEL}`;
     }
 
     function draw() {
@@ -396,12 +477,17 @@
       requestAnimationFrame(loop);
     }
 
-    function endGame() {
-      state = 'dead';
+    function endGame(victory = false) {
+      state = victory ? 'won' : 'dead';
       overlay.style.display = 'flex';
-      overlay.innerHTML = `
+      overlay.innerHTML = victory ? `
+        <h1 style="color:#7cff9b">VÍTĚZSTVÍ!</h1>
+        <p>Dokončili jste všech 10 levelů!</p>
+        <p>Skóre: <b style="color:#3af;font-size:28px">${score}</b></p>
+        <button onclick="startGame()">HRÁT ZNOVU</button>
+      ` : `
         <h1 style="color:#f46">GAME OVER</h1>
-        <p>Skóre: <b style="color:#3af;font-size:28px">${score}</b> &nbsp;|&nbsp; Vlna: ${wave}</p>
+        <p>Skóre: <b style="color:#3af;font-size:28px">${score}</b> &nbsp;|&nbsp; Level: ${level}/${MAX_LEVEL}</p>
         <button onclick="startGame()">ZNOVU</button>
       `;
     }
